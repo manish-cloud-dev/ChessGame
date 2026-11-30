@@ -1,0 +1,23 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Dark Nero Marquina Marble Medallion -->
+    <path
+        android:fillColor="#1A1A1E"
+        android:pathData="M54,10 A44,44 0 1,1 54,98 A44,44 0 1,1 54,10 Z" />
+    <!-- Gold Rim -->
+    <path
+        android:strokeColor="#D4AF37"
+        android:strokeWidth="2.5"
+        android:pathData="M54,14 A40,40 0 1,1 54,94 A40,40 0 1,1 54,14 Z" />
+    <!-- Luxury Carrara Marble Crown / King Silhouette -->
+    <path
+        android:fillColor="#F4F3EF"
+        android:pathData="M51,24 H57 V30 H63 V35 H57 V41 H66 L62,72 H46 L42,41 H51 V35 H45 V30 H51 Z" />
+    <!-- Marble Pedestal -->
+    <path
+        android:fillColor="#D4AF37"
+        android:pathData="M38,74 H70 L73,80 H35 Z" />
+</vector>
