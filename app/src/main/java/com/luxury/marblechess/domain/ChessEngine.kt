@@ -150,3 +150,175 @@ object ChessEngine {
         }
         return moves
     }
+    private fun generateKingMoves(
+        state: BoardState,
+        from: Square,
+        piece: ChessPiece
+    ): List<ChessMove> {
+        val moves = generateJumpMoves(state, from, piece, KING_OFFSETS).toMutableList()
+        val row = if (piece.color == PieceColor.WHITE) 7 else 0
+        if (from.row != row || from.col != 4 || isKingInCheck(state, piece.color)) return moves
+
+        val canKingside = if (piece.color == PieceColor.WHITE) state.castlingRights.whiteKingside
+        else state.castlingRights.blackKingside
+        val canQueenside = if (piece.color == PieceColor.WHITE) state.castlingRights.whiteQueenside
+        else state.castlingRights.blackQueenside
+
+        val enemy = piece.color.opposite()
+        if (canKingside &&
+            state.pieceAt(Square(row, 5)) == null &&
+            state.pieceAt(Square(row, 6)) == null &&
+            !isSquareAttacked(state, Square(row, 5), enemy) &&
+            !isSquareAttacked(state, Square(row, 6), enemy)
+        ) {
+            moves.add(ChessMove(from, Square(row, 6), piece, isCastlingKingside = true))
+        }
+
+        if (canQueenside &&
+            state.pieceAt(Square(row, 3)) == null &&
+            state.pieceAt(Square(row, 2)) == null &&
+            state.pieceAt(Square(row, 1)) == null &&
+            !isSquareAttacked(state, Square(row, 3), enemy) &&
+            !isSquareAttacked(state, Square(row, 2), enemy)
+        ) {
+            moves.add(ChessMove(from, Square(row, 2), piece, isCastlingQueenside = true))
+        }
+        return moves
+    }
+
+    fun isKingInCheck(state: BoardState, kingColor: PieceColor): Boolean {
+        val kingSq = findKing(state, kingColor) ?: return false
+        return isSquareAttacked(state, kingSq, kingColor.opposite())
+    }
+
+    fun findKing(state: BoardState, color: PieceColor): Square? {
+        for (r in 0..7) {
+            for (c in 0..7) {
+                val p = state.board[r][c]
+                if (p?.type == PieceType.KING && p.color == color) return Square(r, c)
+            }
+        }
+        return null
+    }
+
+    fun isSquareAttacked(state: BoardState, sq: Square, byColor: PieceColor): Boolean {
+        val pawnDir = if (byColor == PieceColor.WHITE) 1 else -1
+        for (dc in listOf(-1, 1)) {
+            val pSq = Square(sq.row + pawnDir, sq.col + dc)
+            val p = state.pieceAt(pSq)
+            if (p != null && p.color == byColor && p.type == PieceType.PAWN) return true
+        }
+        for ((dr, dc) in KNIGHT_OFFSETS) {
+            val p = state.pieceAt(Square(sq.row + dr, sq.col + dc))
+            if (p != null && p.color == byColor && p.type == PieceType.KNIGHT) return true
+        }
+        for ((dr, dc) in KING_OFFSETS) {
+            val p = state.pieceAt(Square(sq.row + dr, sq.col + dc))
+            if (p != null && p.color == byColor && p.type == PieceType.KING) return true
+        }
+        for ((dr, dc) in BISHOP_DIRS) {
+            var r = sq.row + dr; var c = sq.col + dc
+            while (r in 0..7 && c in 0..7) {
+                val p = state.board[r][c]
+                if (p != null) {
+                    if (p.color == byColor && (p.type == PieceType.BISHOP || p.type == PieceType.QUEEN)) return true
+                    break
+                }
+                r += dr; c += dc
+            }
+        }
+        for ((dr, dc) in ROOK_DIRS) {
+            var r = sq.row + dr; var c = sq.col + dc
+            while (r in 0..7 && c in 0..7) {
+                val p = state.board[r][c]
+                if (p != null) {
+                    if (p.color == byColor && (p.type == PieceType.ROOK || p.type == PieceType.QUEEN)) return true
+                    break
+                }
+                r += dr; c += dc
+            }
+        }
+        return false
+    }
+
+    fun makeMove(state: BoardState, move: ChessMove): BoardState {
+        val next = applyRawMove(state, move)
+        val nextKey = next.positionKey()
+        val updatedHistory = next.positionHistory.toMutableMap()
+        val count = (updatedHistory[nextKey] ?: 0) + 1
+        updatedHistory[nextKey] = count
+
+        val withHistory = next.copy(positionHistory = updatedHistory)
+        val legalResponses = getLegalMoves(withHistory)
+        val inCheck = isKingInCheck(withHistory, withHistory.turn)
+
+        val status = when {
+            legalResponses.isEmpty() && inCheck ->
+                if (withHistory.turn == PieceColor.WHITE) GameStatus.CHECKMATE_BLACK_WINS
+                else GameStatus.CHECKMATE_WHITE_WINS
+            legalResponses.isEmpty() -> GameStatus.STALEMATE
+            withHistory.halfMoveClock >= 100 -> GameStatus.DRAW_FIFTY_MOVE
+            count >= 3 -> GameStatus.DRAW_THREEFOLD_REPETITION
+            isInsufficientMaterial(withHistory) -> GameStatus.DRAW_INSUFFICIENT_MATERIAL
+            inCheck -> GameStatus.CHECK
+            else -> GameStatus.IN_PROGRESS
+        }
+        return withHistory.copy(status = status)
+    }
+
+    private fun applyRawMove(state: BoardState, move: ChessMove): BoardState {
+        val grid = state.board.map { it.toMutableList() }
+        val movingPiece = move.promotion?.let { ChessPiece(it, move.piece.color) } ?: move.piece
+        grid[move.from.row][move.from.col] = null
+        grid[move.to.row][move.to.col] = movingPiece
+
+        if (move.isEnPassant) {
+            grid[move.from.row][move.to.col] = null
+        }
+        if (move.isCastlingKingside) {
+            grid[move.from.row][5] = grid[move.from.row][7]
+            grid[move.from.row][7] = null
+        } else if (move.isCastlingQueenside) {
+            grid[move.from.row][3] = grid[move.from.row][0]
+            grid[move.from.row][0] = null
+        }
+
+        var cr = state.castlingRights
+        if (move.piece.type == PieceType.KING) {
+            cr = if (move.piece.color == PieceColor.WHITE)
+                cr.copy(whiteKingside = false, whiteQueenside = false)
+            else cr.copy(blackKingside = false, blackQueenside = false)
+        }
+        if (move.from == Square(7, 0) || move.to == Square(7, 0)) cr = cr.copy(whiteQueenside = false)
+        if (move.from == Square(7, 7) || move.to == Square(7, 7)) cr = cr.copy(whiteKingside = false)
+        if (move.from == Square(0, 0) || move.to == Square(0, 0)) cr = cr.copy(blackQueenside = false)
+        if (move.from == Square(0, 7) || move.to == Square(0, 7)) cr = cr.copy(blackKingside = false)
+
+        val newEp = if (move.piece.type == PieceType.PAWN && abs(move.to.row - move.from.row) == 2) {
+            Square((move.from.row + move.to.row) / 2, move.from.col)
+        } else null
+
+        val resetClock = move.piece.type == PieceType.PAWN || move.capturedPiece != null
+        return state.copy(
+            board = grid,
+            turn = state.turn.opposite(),
+            castlingRights = cr,
+            enPassantTarget = newEp,
+            halfMoveClock = if (resetClock) 0 else state.halfMoveClock + 1,
+            fullMoveNumber = if (state.turn == PieceColor.BLACK) state.fullMoveNumber + 1 else state.fullMoveNumber,
+            moveHistory = state.moveHistory + move
+        )
+    }
+
+    private fun isInsufficientMaterial(state: BoardState): Boolean {
+        val pieces = state.board.flatten().filterNotNull()
+        if (pieces.size == 2) return true
+        if (pieces.size == 3 && pieces.any { it.type == PieceType.BISHOP || it.type == PieceType.KNIGHT }) return true
+        return false
+    }
+
+    private val KNIGHT_OFFSETS = listOf(-2 to -1, -2 to 1, -1 to -2, -1 to 2, 1 to -2, 1 to 2, 2 to -1, 2 to 1)
+    private val KING_OFFSETS = listOf(-1 to -1, -1 to 0, -1 to 1, 0 to -1, 0 to 1, 1 to -1, 1 to 0, 1 to 1)
+    private val BISHOP_DIRS = listOf(-1 to -1, -1 to 1, 1 to -1, 1 to 1)
+    private val ROOK_DIRS = listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)
+}
